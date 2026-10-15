@@ -49,6 +49,19 @@ export const VideoPlayer: React.FC = () => {
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms}`;
   };
 
+  // Reload video when footage / source changes
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.load();
+      if (currentTimeSec > 0) {
+        videoRef.current.currentTime = currentTimeSec;
+      }
+      if (isPlaying) {
+        videoRef.current.play().catch(() => {});
+      }
+    }
+  }, [videoSrc]);
+
   // Sync external seek (e.g. from Chat evidence click or Timeline event click)
   useEffect(() => {
     if (videoRef.current && Math.abs(videoRef.current.currentTime - currentTimeSec) > 0.5) {
@@ -111,6 +124,7 @@ export const VideoPlayer: React.FC = () => {
       {/* Actual HTML5 Video Viewport */}
       <div style={styles.viewport}>
         <video
+          key={videoSrc}
           ref={videoRef}
           src={videoSrc}
           style={styles.actualVideo}
@@ -119,6 +133,7 @@ export const VideoPlayer: React.FC = () => {
           onPause={() => setIsPlaying(false)}
           onEnded={() => setIsPlaying(false)}
           playsInline
+          preload="auto"
           muted={isMuted}
         />
 

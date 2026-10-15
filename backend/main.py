@@ -209,7 +209,7 @@ def get_footage_by_id(footage_id: str, db: Session = Depends(get_db)):
     }
 
 
-@app.get("/api/videos/raw/{video_filename}")
+@app.api_route("/api/videos/raw/{video_filename}", methods=["GET", "HEAD"])
 def stream_raw_video(video_filename: str):
     """Serve raw uploaded video files directly for upload page preview."""
     cand1 = VIDEOS_DIR / video_filename
@@ -222,7 +222,7 @@ def stream_raw_video(video_filename: str):
     return FileResponse(path=str(target), media_type="video/mp4", filename=video_filename)
 
 
-@app.get("/api/videos/{video_filename}")
+@app.api_route("/api/videos/{video_filename}", methods=["GET", "HEAD"])
 def stream_video(video_filename: str):
     """Serve mapped (object tracked) video files directly."""
     cand1 = OUTPUTS_DIR / video_filename

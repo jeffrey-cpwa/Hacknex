@@ -1,18 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   X,
   Play,
   Pause,
   Clock,
-  Layers,
-  Sparkles,
   ShieldAlert,
   Crosshair,
-  Maximize2,
-  CheckCircle2,
-  Share2,
   Download,
+  Video as VideoIcon,
+  RotateCcw,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 
 export const EvidenceViewerModal: React.FC = () => {
@@ -21,42 +20,105 @@ export const EvidenceViewerModal: React.FC = () => {
     evidenceData,
     closeEvidenceModal,
     openTimelineWithEvents,
+    footageList,
+    activeFootage,
+    jumpToTimestamp,
   } = useApp();
 
   const [isPlaying, setIsPlaying] = useState(true);
   const [clipTimeSec, setClipTimeSec] = useState(0);
+  const [isMuted, setIsMuted] = useState(true);
+  const [videoError, setVideoError] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const targetFootage =
+    footageList.find((f) => f.id === evidenceData?.footageId) || activeFootage;
+
+  const videoSrc = targetFootage?.videoUrl
+    ? `http://localhost:8000${targetFootage.videoUrl}`
+    : targetFootage?.filename
+    ? `http://localhost:8000/api/videos/${encodeURIComponent(targetFootage.filename)}`
+    : 'http://localhost:8000/api/videos/marked_video.mp4';
 
   useEffect(() => {
     if (evidenceData) {
       setClipTimeSec(evidenceData.startSec);
+      setVideoError(false);
+      setIsPlaying(true);
+      if (videoRef.current) {
+        videoRef.current.currentTime = evidenceData.startSec;
+        videoRef.current.play().catch(() => {});
+      }
     }
   }, [evidenceData]);
 
-  useEffect(() => {
-    let interval: any = null;
-    if (evidenceModalOpen && isPlaying && evidenceData) {
-      interval = setInterval(() => {
-        setClipTimeSec((prev) => {
-          if (prev >= evidenceData.endSec) {
-            return evidenceData.startSec; // Loop within evidence window
-          }
-          return Math.min(evidenceData.endSec, prev + 0.1);
-        });
-      }, 100);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [evidenceModalOpen, isPlaying, evidenceData]);
-
   if (!evidenceModalOpen || !evidenceData) return null;
+
+  const handleVideoLoadedMetadata = () => {
+    if (videoRef.current && evidenceData) {
+      videoRef.current.currentTime = evidenceData.startSec;
+      if (isPlaying) {
+        videoRef.current.play().catch(() => {});
+      }
+    }
+  };
+
+  const handleVideoTimeUpdate = () => {
+    if (!videoRef.current || !evidenceData) return;
+    const current = videoRef.current.currentTime;
+    setClipTimeSec(current);
+
+    // Loop continuously within evidence window
+    if (current >= evidenceData.endSec || current < evidenceData.startSec - 0.2) {
+      videoRef.current.currentTime = evidenceData.startSec;
+    }
+  };
+
+  const handleTogglePlay = () => {
+    if (!videoRef.current) return;
+    if (isPlaying) {
+      videoRef.current.pause();
+      setIsPlaying(false);
+    } else {
+      if (
+        videoRef.current.currentTime >= evidenceData.endSec ||
+        videoRef.current.currentTime < evidenceData.startSec
+      ) {
+        videoRef.current.currentTime = evidenceData.startSec;
+      }
+      videoRef.current.play().catch(() => {});
+      setIsPlaying(true);
+    }
+  };
+
+  const handleSeek = (sec: number) => {
+    setClipTimeSec(sec);
+    if (videoRef.current) {
+      videoRef.current.currentTime = sec;
+      videoRef.current.play().catch(() => {});
+      setIsPlaying(true);
+    }
+  };
+
+  const handleScrubberClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const clickRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const newSec =
+      evidenceData.startSec + clickRatio * (evidenceData.endSec - evidenceData.startSec);
+    handleSeek(newSec);
+  };
 
   const handleOpenTimeline = () => {
     closeEvidenceModal();
     openTimelineWithEvents(
       evidenceData.primaryEventId ? [evidenceData.primaryEventId] : ['evt-2', 'evt-4'],
-      evidenceData.startSec
+      clipTimeSec
     );
+  };
+
+  const handleOpenInVideoPlayer = () => {
+    closeEvidenceModal();
+    jumpToTimestamp(clipTimeSec, evidenceData.primaryEventId, 'video');
   };
 
   const formatSec = (sec: number) => {
@@ -66,11 +128,11 @@ export const EvidenceViewerModal: React.FC = () => {
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms}`;
   };
 
-  const clipDuration = evidenceData.endSec - evidenceData.startSec;
-  const progressPct =
-    clipDuration > 0
-      ? ((clipTimeSec - evidenceData.startSec) / clipDuration) * 100
-      : 0;
+  const clipDuration = Math.max(0.1, evidenceData.endSec - evidenceData.startSec);
+  const progressPct = Math.max(
+    0,
+    Math.min(100, ((clipTimeSec - evidenceData.startSec) / clipDuration) * 100)
+  );
 
   return (
     <div style={styles.backdrop} onClick={closeEvidenceModal}>
@@ -84,7 +146,8 @@ export const EvidenceViewerModal: React.FC = () => {
             <div>
               <div style={styles.modalTitle}>EVIDENCE VIEWER</div>
               <div style={styles.modalSubtitle}>
-                Targeted Segment: {evidenceData.startFormatted} — {evidenceData.endFormatted} ({evidenceData.footageTitle})
+                Targeted Segment: {evidenceData.startFormatted} — {evidenceData.endFormatted} (
+                {evidenceData.footageTitle})
               </div>
             </div>
           </div>
@@ -101,7 +164,22 @@ export const EvidenceViewerModal: React.FC = () => {
 
         {/* Video Clip Screen Area */}
         <div style={styles.videoClipArea}>
-          <div style={styles.clipScene}>
+          <div style={styles.clipScene} onClick={handleTogglePlay}>
+            {/* Real HTML5 Video element */}
+            <video
+              ref={videoRef}
+              key={videoSrc}
+              src={videoSrc}
+              style={styles.clipVideo}
+              playsInline
+              muted={isMuted}
+              autoPlay
+              preload="auto"
+              onLoadedMetadata={handleVideoLoadedMetadata}
+              onTimeUpdate={handleVideoTimeUpdate}
+              onError={() => setVideoError(true)}
+            />
+
             {/* Scanline and Grid */}
             <div style={styles.scanline} />
             <div style={styles.gridOverlay} />
@@ -119,22 +197,74 @@ export const EvidenceViewerModal: React.FC = () => {
               <span style={styles.clipHudBadge}>EVIDENCE_PLAYBACK_LOOP</span>
               <span style={styles.clipHudTime}>{formatSec(clipTimeSec)}</span>
             </div>
+
+            {/* Overlay Play Indicator if paused */}
+            {!isPlaying && (
+              <div style={styles.playPauseOverlay}>
+                <div style={styles.playOverlayCircle}>
+                  <Play size={24} fill="#FFF" color="#FFF" style={{ marginLeft: '3px' }} />
+                </div>
+              </div>
+            )}
+
+            {videoError && (
+              <div style={styles.errorOverlay}>
+                <ShieldAlert size={24} color="#EF4444" />
+                <span style={{ fontSize: '12px', color: '#EF4444', marginTop: '6px' }}>
+                  Unable to load stream. Please ensure backend is running at http://localhost:8000
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Clip Scrubber Bar */}
           <div style={styles.scrubberBar}>
-            <div style={styles.scrubberTrack}>
+            <div
+              style={styles.scrubberTrack}
+              onClick={handleScrubberClick}
+              role="slider"
+              tabIndex={0}
+              aria-label="Seek evidence clip"
+            >
               <div style={{ ...styles.scrubberFill, width: `${progressPct}%` }} />
             </div>
             <div style={styles.scrubberMetaRow}>
-              <button
-                onClick={() => setIsPlaying(!isPlaying)}
-                style={styles.playBtnSmall}
-              >
-                {isPlaying ? <Pause size={12} /> : <Play size={12} fill="#FFF" />}
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleTogglePlay();
+                  }}
+                  style={styles.playBtnSmall}
+                  title={isPlaying ? 'Pause Loop' : 'Play Loop'}
+                >
+                  {isPlaying ? <Pause size={13} /> : <Play size={13} fill="#FFF" />}
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSeek(evidenceData.startSec);
+                  }}
+                  style={styles.playBtnSmall}
+                  title="Restart Clip Window"
+                >
+                  <RotateCcw size={12} />
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsMuted(!isMuted);
+                  }}
+                  style={styles.playBtnSmall}
+                  title={isMuted ? 'Unmute' : 'Mute'}
+                >
+                  {isMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+                </button>
+              </div>
+
               <span style={styles.scrubberRange}>
-                {evidenceData.startFormatted} — {evidenceData.endFormatted} (Window: {Math.round(clipDuration)}s)
+                {evidenceData.startFormatted} — {evidenceData.endFormatted} (Window:{' '}
+                {clipDuration.toFixed(1)}s)
               </span>
             </div>
           </div>
@@ -147,7 +277,7 @@ export const EvidenceViewerModal: React.FC = () => {
             {evidenceData.microSteps.map((step, idx) => (
               <div
                 key={idx}
-                onClick={() => setClipTimeSec(step.timestampSec)}
+                onClick={() => handleSeek(step.timestampSec)}
                 style={{
                   ...styles.stepCard,
                   ...(step.highlight ? styles.stepCardHighlight : {}),
@@ -155,9 +285,7 @@ export const EvidenceViewerModal: React.FC = () => {
               >
                 <span style={styles.stepTimestamp}>{step.timestamp}</span>
                 <span style={styles.stepDesc}>{step.description}</span>
-                {step.highlight && (
-                  <span style={styles.keyMomentBadge}>KEY MOMENT</span>
-                )}
+                {step.highlight && <span style={styles.keyMomentBadge}>KEY MOMENT</span>}
               </div>
             ))}
           </div>
@@ -178,6 +306,20 @@ export const EvidenceViewerModal: React.FC = () => {
               Close
             </button>
             <button
+              onClick={handleOpenInVideoPlayer}
+              className="btn btn-sm"
+              style={{
+                gap: '6px',
+                backgroundColor: '#1E293B',
+                color: '#F1F5F9',
+                border: '1px solid #334155',
+              }}
+              title="Jump to main Video Analysis Workspace"
+            >
+              <VideoIcon size={13} />
+              <span>Open in Video Player</span>
+            </button>
+            <button
               onClick={handleOpenTimeline}
               className="btn btn-primary btn-sm"
               style={{ gap: '6px' }}
@@ -196,7 +338,7 @@ const styles: Record<string, React.CSSProperties> = {
   backdrop: {
     position: 'fixed',
     inset: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
     backdropFilter: 'blur(6px)',
     display: 'flex',
     alignItems: 'center',
@@ -204,16 +346,16 @@ const styles: Record<string, React.CSSProperties> = {
     zIndex: 1000,
   },
   modal: {
-    width: '90%',
-    maxWidth: '680px',
+    width: '92%',
+    maxWidth: '720px',
     backgroundColor: '#0E1116',
     border: '1px solid var(--border-default)',
     borderRadius: 'var(--radius-lg)',
-    boxShadow: 'var(--shadow-lg)',
+    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.75)',
     overflow: 'hidden',
     display: 'flex',
     flexDirection: 'column',
-    maxHeight: '90vh',
+    maxHeight: '92vh',
   },
   modalHeader: {
     padding: '14px 18px',
@@ -242,6 +384,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: '14px',
     fontWeight: 700,
     color: '#F5F7FA',
+    letterSpacing: '0.04em',
   },
   modalSubtitle: {
     fontSize: '11px',
@@ -269,24 +412,33 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'center',
   },
   videoClipArea: {
-    backgroundColor: '#050608',
+    backgroundColor: '#000',
     display: 'flex',
     flexDirection: 'column',
   },
   clipScene: {
-    height: '240px',
-    backgroundColor: '#090C10',
-    backgroundImage: 'radial-gradient(ellipse at center, #151a24 0%, #06080b 100%)',
+    height: '280px',
+    backgroundColor: '#000',
     position: 'relative',
     overflow: 'hidden',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
+    cursor: 'pointer',
+  },
+  clipVideo: {
+    position: 'absolute',
+    inset: 0,
+    width: '100%',
+    height: '100%',
+    objectFit: 'contain',
+    backgroundColor: '#000',
+    zIndex: 1,
   },
   scanline: {
     position: 'absolute',
     inset: 0,
-    backgroundImage: 'linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.3) 50%)',
+    backgroundImage: 'linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%)',
     backgroundSize: '100% 4px',
     pointerEvents: 'none',
     zIndex: 2,
@@ -294,18 +446,21 @@ const styles: Record<string, React.CSSProperties> = {
   gridOverlay: {
     position: 'absolute',
     inset: 0,
-    backgroundImage: 'linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px)',
+    backgroundImage:
+      'linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px)',
     backgroundSize: '24px 24px',
     pointerEvents: 'none',
+    zIndex: 2,
   },
   targetBoundingBox: {
     position: 'relative',
-    width: '120px',
-    height: '150px',
+    width: '130px',
+    height: '160px',
     border: '2px solid #F59E0B',
     borderRadius: '2px',
-    boxShadow: '0 0 16px rgba(245, 158, 11, 0.4)',
+    boxShadow: '0 0 16px rgba(245, 158, 11, 0.45)',
     zIndex: 4,
+    pointerEvents: 'none',
   },
   boundingHeader: {
     position: 'absolute',
@@ -332,45 +487,81 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     justifyContent: 'space-between',
     zIndex: 5,
+    pointerEvents: 'none',
   },
   clipHudBadge: {
     fontFamily: 'var(--font-mono)',
     fontSize: '9px',
     color: '#F59E0B',
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
-    padding: '2px 6px',
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    padding: '2px 7px',
     borderRadius: '3px',
     border: '1px solid #252A31',
+    fontWeight: 600,
   },
   clipHudTime: {
     fontFamily: 'var(--font-mono)',
     fontSize: '12px',
     fontWeight: 700,
     color: '#F5F7FA',
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
     padding: '2px 8px',
     borderRadius: '3px',
     border: '1px solid #252A31',
   },
+  playPauseOverlay: {
+    position: 'absolute',
+    inset: 0,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    zIndex: 6,
+    pointerEvents: 'none',
+  },
+  playOverlayCircle: {
+    width: '52px',
+    height: '52px',
+    borderRadius: '50%',
+    backgroundColor: 'rgba(245, 158, 11, 0.9)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    boxShadow: '0 0 20px rgba(245, 158, 11, 0.6)',
+  },
+  errorOverlay: {
+    position: 'absolute',
+    inset: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(10, 12, 15, 0.9)',
+    zIndex: 7,
+    padding: '20px',
+    textAlign: 'center',
+  },
   scrubberBar: {
-    padding: '8px 14px',
+    padding: '10px 14px',
     backgroundColor: '#0A0C0F',
     borderTop: '1px solid var(--border-subtle)',
     display: 'flex',
     flexDirection: 'column',
-    gap: '6px',
+    gap: '8px',
   },
   scrubberTrack: {
     width: '100%',
-    height: '4px',
+    height: '6px',
     backgroundColor: '#1C222D',
-    borderRadius: '2px',
+    borderRadius: '3px',
     overflow: 'hidden',
+    cursor: 'pointer',
   },
   scrubberFill: {
     height: '100%',
     backgroundColor: '#F59E0B',
-    borderRadius: '2px',
+    borderRadius: '3px',
+    transition: 'width 0.1s linear',
   },
   scrubberMetaRow: {
     display: 'flex',
@@ -378,16 +569,21 @@ const styles: Record<string, React.CSSProperties> = {
     justifyContent: 'space-between',
   },
   playBtnSmall: {
-    background: 'none',
-    border: 'none',
+    background: '#181E28',
+    border: '1px solid #28303F',
+    borderRadius: '4px',
     color: '#F5F7FA',
     cursor: 'pointer',
     display: 'flex',
     alignItems: 'center',
+    justifyContent: 'center',
+    width: '26px',
+    height: '26px',
+    padding: 0,
   },
   scrubberRange: {
     fontFamily: 'var(--font-mono)',
-    fontSize: '10.5px',
+    fontSize: '11px',
     color: 'var(--text-muted)',
   },
   microStepsSection: {
@@ -395,9 +591,11 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     gap: '8px',
+    overflowY: 'auto',
+    maxHeight: '180px',
   },
   microStepsTitle: {
-    fontSize: '9.5px',
+    fontSize: '10px',
     fontWeight: 700,
     letterSpacing: '0.08em',
     color: 'var(--text-muted)',
@@ -416,6 +614,7 @@ const styles: Record<string, React.CSSProperties> = {
     backgroundColor: 'var(--bg-card)',
     border: '1px solid var(--border-subtle)',
     cursor: 'pointer',
+    transition: 'border-color 0.15s, background-color 0.15s',
   },
   stepCardHighlight: {
     backgroundColor: '#181E28',
@@ -449,5 +648,7 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: '10px',
+    flexWrap: 'wrap',
   },
 };

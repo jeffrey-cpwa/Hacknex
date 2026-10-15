@@ -80,7 +80,7 @@ export const EventRelationshipGraph: React.FC = () => {
               const isLast = index === relationshipNodes.length - 1;
 
               return (
-                <React.Fragment key={node.id}>
+                <React.Fragment key={`${node.id}-${index}`}>
                   {/* Event Node */}
                   <div
                     onClick={() => {
